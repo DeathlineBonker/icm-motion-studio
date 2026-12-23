@@ -1,0 +1,92 @@
+name: Render pilot
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/render-pilot.yml"
+      - "package.json"
+      - "package-lock.json"
+      - "remotion.config.ts"
+      - "src/**"
+      - "videos/2026-12-23-pilot-icm/01_voice/**"
+      - "videos/2026-12-23-pilot-icm/02_transcript/**"
+      - "videos/2026-12-23-pilot-icm/03_cues/**"
+      - "videos/2026-12-23-pilot-icm/04_scene/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: render-pilot-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  render:
+    name: Render PilotIcm
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Stage pilot voice for Remotion
+        run: |
+          mkdir -p public/videos/2026-12-23-pilot-icm
+          cp videos/2026-12-23-pilot-icm/01_voice/voice.wav \
+            public/videos/2026-12-23-pilot-icm/voice.wav
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Render stills and contact sheet
+        run: |
+          mkdir -p out/stills
+          for frame in 30 120 210 300 390 460; do
+            npx remotion still PilotIcm "out/stills/still-${frame}.png" --frame="${frame}"
+          done
+          ffmpeg -y \
+            -i out/stills/still-30.png \
+            -i out/stills/still-120.png \
+            -i out/stills/still-210.png \
+            -i out/stills/still-300.png \
+            -i out/stills/still-390.png \
+            -i out/stills/still-460.png \
+            -filter_complex "[0:v][1:v][2:v][3:v][4:v][5:v]xstack=inputs=6:layout=0_0|w0_0|w0+w1_0|0_h0|w0_h0|w0+w1_h0,scale=1920:-1" \
+            out/contact-sheet.png
+
+      - name: Render pilot video
+        run: |
+          mkdir -p out
+          npx remotion render PilotIcm out/pilot-icm.mp4
+
+      - name: Probe rendered video
+        run: |
+          ffprobe -v error \
+            -show_entries format=duration,size,bit_rate \
+            -show_entries stream=codec_name,width,height,r_frame_rate,channels,sample_rate \
+            -of json out/pilot-icm.mp4 | tee out/ffprobe.json
+
+      - name: Upload render artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: pilot-icm-render
+          path: |
+            out/pilot-icm.mp4
+            out/contact-sheet.png
+            out/ffprobe.json
+            out/stills/
+          if-no-files-found: error
+          retention-days: 7
